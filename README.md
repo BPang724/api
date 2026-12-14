@@ -29,9 +29,9 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 不要提交 `.env` 或將真實密鑰貼到程式碼、文件或前端。
 
-若要限制實驗區僅供單一 Google 帳戶使用，請在 `.env` 設定
-`EXPERIMENTS_OWNER_EMAIL` 為該帳戶的信箱。未設定時，所有帳戶（包含已登入
-帳戶）都只能使用影片觀看區；其他已登入帳戶也只會看到影片觀看區。
+若要限制實驗區僅供單一會員使用，請在 `.env` 設定
+`EXPERIMENTS_OWNER_MID` 為 `public.member.id`。未設定時，登入會員不會取得
+實驗區權限；`/api/auth/me` 會以 `can_access_experiments` 回傳判斷結果。
 
 ### 2. 建立會員表
 
@@ -46,72 +46,20 @@ GRANT SELECT, INSERT, UPDATE ON public.member TO dev_user;
 GRANT USAGE, SELECT ON SEQUENCE public.member_id_seq TO dev_user;
 ```
 
-### 3. 建立 Dataset 資料表
+### 3. Class/Object API
 
-在與 `DATABASE_URL` 相同的 PostgreSQL 資料庫中執行
-`psql/create_dataset_tables.sql`。此腳本會建立 Dataset、Video、多對多關聯
-及 Ground Truth 時間點資料表；使用 `CREATE TABLE IF NOT EXISTS` 和
-`CREATE INDEX IF NOT EXISTS`，不會刪除或修改既有資料。
+資料庫需預先提供 `public.vd_subclass` view、`public.eer_subclass`，
+以及 `eer_subclass.des` 指定的 `public` view/materialized view。所有端點
+要求登入，未登入回傳 `401`：
 
-```powershell
-psql -d <database_name> -v ON_ERROR_STOP=1 -f psql/create_dataset_tables.sql
-```
+- `GET /api/root`：回傳 root class（`pcid=0`）的直接子 class。
+- `GET /api/subclass/pcid/{pcid}`：回傳指定 parent class 的直接子 class。
+- `GET /api/root/co/{cid}`：讀取 `public.eer_subclass` 中該 class 的 `des`
+  欄位，並回傳其指定 view 中 `cid` 相符的所有欄位。若 class 不存在，
+  回傳空陣列；若 `des` 未設定或指定 view 不存在，回傳伺服器錯誤。
 
-請將 `<database_name>` 換成 API `DATABASE_URL` 指向的資料庫名稱。執行帳號
-需要建立資料表、索引及使用 identity sequence 的權限；若 API 使用不同角色，
-請由資料庫管理者授予該角色對新資料表及其 identity sequences 的所需權限。
-
-`ground_truth_timestamps.video_id` 直接參照 `videos.id`，因此同一支影片在
-不同 Dataset 中共用同一份標註。刪除 Dataset 會刪除其
-`dataset_videos` 關聯，但不會刪除影片或 Ground Truth；刪除 Video 則會
-清除相關 Dataset 關聯及該影片的時間點。
-
-### Dataset 查詢 API
-
-已登入且符合 `EXPERIMENTS_OWNER_EMAIL` 的帳戶可以使用唯讀端點：
-
-- `GET /api/datasets`：回傳 Dataset 清單及各自影片數。
-- `GET /api/datasets/{dataset_id}`：回傳 Dataset、影片及各影片共用的
-  Ground Truth 秒數。
-
-例如 Dataset 詳細資料的影片會包含：
-
-```json
-{
-  "id": 81,
-  "youtube_id": "abcdefghijk",
-  "url": "https://www.youtube.com/watch?v=abcdefghijk",
-  "title": null,
-  "duration_seconds": null,
-  "ground_truth_timestamps": [205, 431]
-}
-```
-
-查詢結果不會快取；不存在的 Dataset 回傳 `404`，未登入回傳 `401`，
-沒有實驗資料權限回傳 `403`。
-
-### Dataset 寫入 API
-
-以下端點同樣要求登入且帳戶符合 `EXPERIMENTS_OWNER_EMAIL`：
-
-- `POST /api/datasets`，body `{"name":"course-slides"}`：建立 Dataset。
-- `PATCH /api/datasets/{dataset_id}`，body `{"name":"updated-name"}`：修改名稱。
-- `DELETE /api/datasets/{dataset_id}`：刪除 Dataset 及其關聯，不刪除共用影片。
-- `POST /api/datasets/{dataset_id}/videos`，body
-  `{"url":"https://www.youtube.com/watch?v=abcdefghijk"}`：將影片加入 Dataset；
-  後端會透過 `yt-dlp` 讀取標題與影片長度（不下載影片），相同影片會重用
-  同一筆 Video。
-- `DELETE /api/datasets/{dataset_id}/videos/{video_id}`：只移除這筆 Dataset 關聯。
-- `GET /api/videos/{video_id}/timestamps`：讀取影片共用的 Ground Truth 秒數。
-- `PUT /api/videos/{video_id}/timestamps`，body `{"timestamps":[205,431]}`：
-  整批取代影片標註；傳空陣列可清空。時間點必須是非負、不重複整數，
-  且不能超過已知影片長度。
-
-名稱重複時回傳 `409`；同一影片重複加入同一 Dataset 時回傳既有影片資料
-及 `200`，讓重試或重複送出不會被誤報為失敗。無效 URL、
-時間點或超過影片長度的標註回傳 `422`；找不到指定 Dataset 或影片時回傳
-`404`。若 `yt-dlp` 無法取得影片資訊，加入影片會回傳 `422` 並說明原因；
-移除影片關聯不會刪除影片或其 Ground Truth。
+實驗區權限以 `EXPERIMENTS_OWNER_MID` 與會員 `id` 比對，不再依 email
+判斷。這是 UI 可見性旗標；上述 class/object 路由本身僅要求登入。
 
 ### 4. 安裝並啟動
 
@@ -124,7 +72,8 @@ uvicorn app.main:app --reload
 `/api/auth/google/callback`。登入後 `/api/auth/me` 回傳目前會員；
 `POST /api/auth/logout` 清除登入 cookie。沒有有效 token 時，`/api/notes`
 端點回傳 `401`。
-`/api/auth/me` 另會回傳 `can_access_experiments`，供前端控制實驗區顯示。
+登入後呼叫 `/api/auth/me` 可取得目前會員的 `mid`；此端點也會回傳
+`can_access_experiments`，依 `EXPERIMENTS_OWNER_MID` 控制前端實驗區顯示。
 
 目前 Notes 尚未歸屬特定會員；此階段只限制必須登入，登入會員之間仍共用
 同一組 Notes。若要讓每人只能存取自己的資料，需再為 Notes 加入 `member_id`

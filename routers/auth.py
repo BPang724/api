@@ -188,10 +188,11 @@ def read_current_member(
 ) -> MemberProfile:
     response.headers["Cache-Control"] = "no-store"
     return MemberProfile(
+        mid=member.id,
         name=member.name,
         email=member.email,
         picture=member.picture,
-        can_access_experiments=has_experiment_access(member.email),
+        can_access_experiments=has_experiment_access(member.id),
     )
 
 

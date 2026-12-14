@@ -124,15 +124,30 @@ def get_current_member(
     return member
 
 
-def has_experiment_access(email: str) -> bool:
-    owner_email = os.getenv("EXPERIMENTS_OWNER_EMAIL", "").strip()
-    return bool(owner_email) and email.strip().casefold() == owner_email.casefold()
+def has_experiment_access(member_id: int) -> bool:
+    owner_mid = os.getenv("EXPERIMENTS_OWNER_MID", "").strip()
+    if not owner_mid:
+        return False
+
+    if not owner_mid.isdecimal() or len(owner_mid) > 19:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Experiment access is misconfigured on this server.",
+        )
+
+    owner_member_id = int(owner_mid)
+    if owner_member_id <= 0 or owner_member_id > 9_223_372_036_854_775_807:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Experiment access is misconfigured on this server.",
+        )
+    return member_id == owner_member_id
 
 
 def get_experiment_member(
     member: Member = Depends(get_current_member),
 ) -> Member:
-    if not has_experiment_access(member.email):
+    if not has_experiment_access(member.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This account does not have access to experiment data.",

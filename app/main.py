@@ -1,14 +1,18 @@
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, APIRouter
+from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import Session
 
+from core.db import get_db
+from core.security import get_current_member
+from repositories.co import get_co_by_cid
+from repositories.subclasses import get_subclasses_by_pcid
 from routers.auth import router as auth_router
-from routers.datasets import router as datasets_router
-from routers.datasets import videos_router
 from routers.notes import router as notes_router
+from routers.subclass import router as subclass_router
 from starlette.middleware.sessions import SessionMiddleware
 
 app = FastAPI(
@@ -31,9 +35,8 @@ if session_secret:
     )
 
 api_router.include_router(auth_router)
-api_router.include_router(datasets_router)
-api_router.include_router(videos_router)
 api_router.include_router(notes_router)
+api_router.include_router(subclass_router)
 
 # 取得 main.py 的路徑，並往上退三層找到專案根目錄，再指向 webui
 # main.py -> app/ -> api/ -> 專案根目錄 -> webui
@@ -63,6 +66,33 @@ def health_check():
 @api_router.get("/version")
 def version_check():
     return {"version": "0.1.0"}
+
+
+@api_router.get(
+    "/root",
+    tags=["subclass"],
+    dependencies=[Depends(get_current_member)],
+)
+def read_root_subclasses(
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Return classes directly below the root class (pcid=0)."""
+
+    return get_subclasses_by_pcid(db, 0)
+
+
+@api_router.get(
+    "/root/co/{cid}",
+    tags=["root"],
+    dependencies=[Depends(get_current_member)],
+)
+def read_root_co_by_cid(
+    cid: int = ApiPath(ge=0),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Return objects associated with a class through CO."""
+
+    return get_co_by_cid(db, cid)
 
 
 app.include_router(api_router)
