@@ -1,15 +1,19 @@
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as ApiPath
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from core.db import get_db
-from core.security import get_current_member
+from core.security import get_current_member, has_experiment_access
+from models.member import Member
 from repositories.co import get_co_by_cid
-from repositories.subclasses import get_subclasses_by_pcid
+from repositories.subclasses import (
+    get_class_requires_experiment_access,
+    get_subclasses_by_pcid,
+)
 from routers.auth import router as auth_router
 from routers.notes import router as notes_router
 from routers.subclass import router as subclass_router
@@ -71,27 +75,44 @@ def version_check():
 @api_router.get(
     "/root",
     tags=["subclass"],
-    dependencies=[Depends(get_current_member)],
 )
 def read_root_subclasses(
+    member: Member = Depends(get_current_member),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
     """Return classes directly below the root class (pcid=0)."""
 
-    return get_subclasses_by_pcid(db, 0)
+    rows = get_subclasses_by_pcid(db, 0)
+    if has_experiment_access(member.id):
+        return rows
+    return [
+        row for row in rows
+        if row["requires_experiment_access"] is not True
+    ]
 
 
 @api_router.get(
     "/root/co/{cid}",
     tags=["root"],
-    dependencies=[Depends(get_current_member)],
 )
 def read_root_co_by_cid(
     cid: int = ApiPath(ge=0),
+    member: Member = Depends(get_current_member),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
     """Return objects associated with a class through CO."""
 
+    requires_experiment_access = get_class_requires_experiment_access(db, cid)
+    if requires_experiment_access is None:
+        return []
+    if (
+        requires_experiment_access is True
+        and not has_experiment_access(member.id)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="This account does not have access to experiment data.",
+        )
     return get_co_by_cid(db, cid)
 
 

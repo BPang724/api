@@ -50,7 +50,22 @@ GRANT USAGE, SELECT ON SEQUENCE public.member_id_seq TO dev_user;
 
 資料庫需預先提供 `public.vd_subclass` view、`public.eer_subclass`，
 以及 `eer_subclass.des` 指定的 `public` view/materialized view。所有端點
-要求登入，未登入回傳 `401`：
+要求登入，未登入回傳 `401`。若要初始化目錄資料庫，請連到 PostgreSQL
+伺服器的管理資料庫執行以下命令（工作目錄為 `api`），並將
+`YOUR_DATABASE` 設為 API `DATABASE_URL` 使用的資料庫名稱：
+
+```powershell
+psql -d postgres -v DBName=YOUR_DATABASE -v API_ROLE=YOUR_API_ROLE -f psql/create_class_directory.sql
+```
+
+`API_ROLE` 是選填，且該角色必須已存在；提供時，腳本會授予該角色讀取目錄
+所需資料表及 view 的權限。腳本會建立 class/inheritance 架構、
+`vd_subclass` 與空的 `eer_subclass` 對照表（若不存在），並建立以下 root
+子目錄：
+
+- 公開：`影片觀看`
+- 僅有實驗 MID 權限：`實驗總覽`、`實驗編輯`、`影片標註`、`實驗比較`、
+  `執行紀錄`
 
 - `GET /api/root`：回傳 root class（`pcid=0`）的直接子 class。
 - `GET /api/subclass/pcid/{pcid}`：回傳指定 parent class 的直接子 class。
@@ -58,8 +73,17 @@ GRANT USAGE, SELECT ON SEQUENCE public.member_id_seq TO dev_user;
   欄位，並回傳其指定 view 中 `cid` 相符的所有欄位。若 class 不存在，
   回傳空陣列；若 `des` 未設定或指定 view 不存在，回傳伺服器錯誤。
 
-實驗區權限以 `EXPERIMENTS_OWNER_MID` 與會員 `id` 比對，不再依 email
-判斷。這是 UI 可見性旗標；上述 class/object 路由本身僅要求登入。
+實驗目錄權限以 `EXPERIMENTS_OWNER_MID` 與會員 `id` 比對，不依 email
+判斷。目錄 API 會在伺服器端過濾受限 class，並拒絕未授權會員直接查詢
+受限 class 的 subclass 或 CO 資料；前端也依 `/api/auth/me` 的
+`can_access_experiments` 隱藏受限目錄。
+
+之後新增目錄可在目標資料庫執行
+`SELECT public.insert_directory_class(parent_cid, '父目錄名稱', '新目錄名稱', true_or_false);`。
+子目錄會自動沿用父目錄的實驗權限；`true_or_false` 用於設定該目錄本身是否
+需要實驗權限。此函式不會移除既有的實驗權限；若要解除限制，請由資料庫
+owner/admin 明確更新 class 欄位。新增目錄請以資料庫 owner/admin 執行；
+此寫入函式不授權給 API role。
 
 ### 4. 安裝並啟動
 
@@ -73,7 +97,8 @@ uvicorn app.main:app --reload
 `POST /api/auth/logout` 清除登入 cookie。沒有有效 token 時，`/api/notes`
 端點回傳 `401`。
 登入後呼叫 `/api/auth/me` 可取得目前會員的 `mid`；此端點也會回傳
-`can_access_experiments`，依 `EXPERIMENTS_OWNER_MID` 控制前端實驗區顯示。
+`can_access_experiments`，依 `EXPERIMENTS_OWNER_MID` 控制前端實驗區顯示，
+並由 class/object API 限制受保護目錄的資料存取。
 
 目前 Notes 尚未歸屬特定會員；此階段只限制必須登入，登入會員之間仍共用
 同一組 Notes。若要讓每人只能存取自己的資料，需再為 Notes 加入 `member_id`
