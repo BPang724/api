@@ -59,7 +59,8 @@ psql -d postgres -v DBName=YOUR_DATABASE -v API_ROLE=YOUR_API_ROLE -f psql/creat
 ```
 
 `API_ROLE` 是選填，且該角色必須已存在；提供時，腳本會授予該角色讀取目錄
-所需資料表及 view 的權限。腳本會建立 class/inheritance 架構、
+所需資料表及 view 的權限。腳本會建立 class/inheritance/object/CO 架構、
+並在 `public.object` 建立 `ground_truth` JSONB 整數秒陣列欄位（預設為空陣列）、
 `vd_subclass` 與空的 `eer_subclass` 對照表（若不存在），並建立以下 root
 子目錄：
 
@@ -70,8 +71,18 @@ psql -d postgres -v DBName=YOUR_DATABASE -v API_ROLE=YOUR_API_ROLE -f psql/creat
 - `GET /api/root`：回傳 root class（`pcid=0`）的直接子 class。
 - `GET /api/subclass/pcid/{pcid}`：回傳指定 parent class 的直接子 class。
 - `GET /api/root/co/{cid}`：讀取 `public.eer_subclass` 中該 class 的 `des`
-  欄位，並回傳其指定 view 中 `cid` 相符的所有欄位。若 class 不存在，
-  回傳空陣列；若 `des` 未設定或指定 view 不存在，回傳伺服器錯誤。
+  欄位，並回傳其指定 view 中 `cid` 相符的所有欄位。若沒有 view 對照，
+  則回傳該 class 透過 CO 關聯的 video objects。若 class 不存在，回傳空陣列；
+  若 `des` 未設定或指定 view 不存在，回傳伺服器錯誤。
+- `POST /api/root/co/{cid}`：需有實驗 MID 權限；只允許在「影片標註」下的
+  Playlist 新增 YouTube 影片，JSON body 為 `{"source_url":"https://youtu.be/..."}`。
+  API 以 YouTube oEmbed 取得標題，建立 object，並透過 CO 關聯到 Playlist；
+  同一 Playlist 不可重複新增相同影片。
+- `PUT /api/root/co/{cid}/{oid}/ground-truth`：需有實驗 MID 權限；只允許更新
+  CO 關聯到指定 Playlist 的 video object。JSON body 為
+  `{"ground_truth":[12,45,103]}`，數值代表整數秒，必須介於 0 至 359999 且不可重複。
+  時間點存在共用的 `object.ground_truth` 欄位，因此同一 object 被多個 Playlist
+  關聯時會共用時間點；編輯或刪除時間點時以完整陣列取代。
 - `POST /api/subclass/pcid/{pcid}`：需有實驗 MID 權限；只允許在「影片標註」
   目錄下新增 Playlist class，並建立 inheritance。
 - `DELETE /api/subclass/pcid/{pcid}/{cid}`：需有實驗 MID 權限；只允許刪除
@@ -87,7 +98,7 @@ psql -d postgres -v DBName=YOUR_DATABASE -v API_ROLE=YOUR_API_ROLE -f psql/creat
 子目錄會自動沿用父目錄的實驗權限；`true_or_false` 用於設定該目錄本身是否
 需要實驗權限。此函式不會移除既有的實驗權限；若要解除限制，請由資料庫
 owner/admin 明確更新 class 欄位。初始化腳本有提供 `API_ROLE` 時，只會授予
-該角色執行新增/刪除 Playlist 專用函式的權限；其他目錄仍建議由資料庫
+該角色執行新增/刪除 Playlist 與新增影片專用函式的權限；其他目錄仍建議由資料庫
 owner/admin 新增。
 
 ### 4. 安裝並啟動

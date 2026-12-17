@@ -4,12 +4,22 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as ApiPath
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
-from core.security import get_current_member, has_experiment_access
+from core.security import (
+    get_current_member,
+    get_experiment_member,
+    has_experiment_access,
+)
 from models.member import Member
-from repositories.co import get_co_by_cid
+from repositories.co import (
+    create_annotation_video,
+    get_co_by_cid,
+    is_annotation_playlist,
+    set_annotation_video_ground_truth,
+)
 from repositories.subclasses import (
     get_class_requires_experiment_access,
     get_subclasses_by_pcid,
@@ -17,6 +27,18 @@ from repositories.subclasses import (
 from routers.auth import router as auth_router
 from routers.notes import router as notes_router
 from routers.subclass import router as subclass_router
+from schemas.videos import (
+    AnnotationVideoCreate,
+    AnnotationVideoGroundTruthResponse,
+    AnnotationVideoGroundTruthUpdate,
+    AnnotationVideoResponse,
+)
+from services.youtube import (
+    YouTubeMetadataError,
+    YouTubeVideoUnavailableError,
+    fetch_youtube_title,
+    normalize_youtube_url,
+)
 from starlette.middleware.sessions import SessionMiddleware
 
 app = FastAPI(
@@ -114,6 +136,109 @@ def read_root_co_by_cid(
             detail="This account does not have access to experiment data.",
         )
     return get_co_by_cid(db, cid)
+
+
+@api_router.post(
+    "/root/co/{cid}",
+    tags=["root"],
+    response_model=AnnotationVideoResponse,
+    status_code=201,
+    dependencies=[Depends(get_experiment_member)],
+)
+def create_root_co_video(
+    video: AnnotationVideoCreate,
+    cid: int = ApiPath(ge=0),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Create a YouTube video object and associate it with an annotation playlist."""
+
+    if not is_annotation_playlist(db, cid):
+        raise HTTPException(status_code=404, detail="Playlist not found.")
+
+    try:
+        video_id, canonical_url = normalize_youtube_url(video.source_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        title = fetch_youtube_title(video_id)
+    except YouTubeVideoUnavailableError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="無法取得影片標題；請確認影片公開且網址有效。",
+        ) from exc
+    except YouTubeMetadataError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="目前無法向 YouTube 取得影片標題，請稍後再試。",
+        ) from exc
+
+    try:
+        return create_annotation_video(db, cid, title, canonical_url)
+    except IntegrityError as exc:
+        db.rollback()
+        diagnostics = getattr(exc.orig, "diag", None)
+        if (
+            getattr(diagnostics, "constraint_name", None)
+            != "uq_annotation_playlist_video"
+        ):
+            raise
+        raise HTTPException(
+            status_code=409,
+            detail="此影片已存在於所選 Playlist。",
+        ) from exc
+
+
+@api_router.put(
+    "/root/co/{cid}/{oid}/ground-truth",
+    tags=["root"],
+    response_model=AnnotationVideoGroundTruthResponse,
+    dependencies=[Depends(get_experiment_member)],
+)
+def update_root_co_video_ground_truth(
+    update: AnnotationVideoGroundTruthUpdate,
+    cid: int = ApiPath(ge=0),
+    oid: int = ApiPath(gt=0),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Replace the shared Ground Truth seconds for a playlist video object."""
+
+    if not is_annotation_playlist(db, cid):
+        raise HTTPException(status_code=404, detail="Playlist not found.")
+
+    try:
+        return set_annotation_video_ground_truth(
+            db,
+            cid,
+            oid,
+            update.ground_truth,
+        )
+    except DBAPIError as exc:
+        db.rollback()
+        original_error = exc.orig
+        sqlstate = (
+            getattr(original_error, "sqlstate", None)
+            or getattr(original_error, "pgcode", None)
+        )
+        diagnostics = getattr(original_error, "diag", None)
+        constraint_name = getattr(diagnostics, "constraint_name", None)
+
+        if sqlstate == "P0002":
+            raise HTTPException(
+                status_code=404,
+                detail="Video not found in this Playlist.",
+            ) from exc
+        if sqlstate == "22023":
+            raise HTTPException(
+                status_code=422,
+                detail="Ground Truth seconds are invalid.",
+            ) from exc
+        if constraint_name == "uq_object_ground_truth_second":
+            raise HTTPException(
+                status_code=409,
+                detail="Ground Truth seconds must be unique.",
+            ) from exc
+        raise
 
 
 app.include_router(api_router)

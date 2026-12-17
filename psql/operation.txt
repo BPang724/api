@@ -1,0 +1,20 @@
+\dt public.*    -- 列出資料表
+\dv public.*    -- 列出檢視
+\d public.class -- 查看 class 結構
+
+查看目錄與 Playlist：
+SELECT cid, name, idpath, namepath, requires_experiment_access
+FROM public.class
+ORDER BY cid;
+
+查看影片與 CO 關聯：
+SELECT co.cid AS playlist_cid, c.name AS playlist_name,
+       o.oid, o.title, o.class,
+       o.sourceurl IS NOT NULL AS has_source_url
+FROM public.co
+JOIN public.class AS c ON c.cid = co.cid
+JOIN public.object AS o ON o.oid = co.oid
+ORDER BY co.cid, o.oid;
+
+離開 psql
+\q

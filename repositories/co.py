@@ -1,16 +1,49 @@
 """Database queries for class-object relationships."""
 
+import json
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 
+def _get_video_objects_by_cid(
+    db: Session,
+    cid: int,
+) -> list[dict[str, object]]:
+    rows = db.execute(
+        text(
+            """
+            SELECT
+                relation.cid,
+                entity.oid,
+                relation.rank,
+                relation.mg,
+                entity.title,
+                entity.class,
+                entity.sourceurl,
+                entity.ground_truth
+            FROM public.co AS relation
+            JOIN public.object AS entity ON entity.oid = relation.oid
+            WHERE relation.cid = :cid
+                AND entity.class = 'video'
+            ORDER BY relation.rank NULLS LAST, entity.oid
+            """
+        ),
+        {"cid": cid},
+    ).mappings()
+    return [dict(row) for row in rows]
+
+
 def get_co_by_cid(db: Session, cid: int) -> list[dict[str, object]]:
+    if is_annotation_playlist(db, cid):
+        return _get_video_objects_by_cid(db, cid)
+
     class_row = db.execute(
         text("SELECT des FROM public.eer_subclass WHERE cid = :cid"),
         {"cid": cid},
     ).mappings().first()
     if class_row is None:
-        return []
+        return _get_video_objects_by_cid(db, cid)
 
     view_name = class_row["des"]
     if not isinstance(view_name, str) or not view_name.strip():
@@ -54,3 +87,78 @@ def get_co_by_cid(db: Session, cid: int) -> list[dict[str, object]]:
     )
     rows = db.execute(statement, {"cid": cid}).mappings()
     return [dict(row) for row in rows]
+
+
+def is_annotation_playlist(db: Session, cid: int) -> bool:
+    result = db.execute(
+        text(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM public.vd_subclass AS playlist
+                JOIN public.vd_subclass AS annotation
+                    ON annotation.cid = playlist.pcid
+                WHERE annotation.pcid = 0
+                    AND annotation.child_name = '影片標註'
+                    AND annotation.requires_experiment_access IS TRUE
+                    AND playlist.cid = :cid
+                    AND playlist.requires_experiment_access IS TRUE
+            )
+            """
+        ),
+        {"cid": cid},
+    ).scalar_one()
+    return bool(result)
+
+
+def create_annotation_video(
+    db: Session,
+    cid: int,
+    title: str,
+    source_url: str,
+) -> dict[str, object]:
+    row = db.execute(
+        text(
+            """
+            SELECT *
+            FROM public.create_annotation_video(
+                :cid,
+                CAST(:title AS varchar),
+                CAST(:source_url AS varchar)
+            )
+            """
+        ),
+        {
+            "cid": cid,
+            "title": title,
+            "source_url": source_url,
+        },
+    ).mappings().one()
+    db.commit()
+    return dict(row)
+
+
+def set_annotation_video_ground_truth(
+    db: Session,
+    cid: int,
+    oid: int,
+    ground_truth: list[int],
+) -> dict[str, object]:
+    row = db.execute(
+        text(
+            """
+            SELECT public.set_annotation_video_ground_truth(
+                :cid,
+                :oid,
+                CAST(:ground_truth AS jsonb)
+            ) AS ground_truth
+            """
+        ),
+        {
+            "cid": cid,
+            "oid": oid,
+            "ground_truth": json.dumps(ground_truth),
+        },
+    ).mappings().one()
+    db.commit()
+    return {"oid": oid, "ground_truth": row["ground_truth"]}
