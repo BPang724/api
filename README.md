@@ -72,6 +72,10 @@ psql -d postgres -v DBName=YOUR_DATABASE -v API_ROLE=YOUR_API_ROLE -f psql/creat
 - `GET /api/root/co/{cid}`：讀取 `public.eer_subclass` 中該 class 的 `des`
   欄位，並回傳其指定 view 中 `cid` 相符的所有欄位。若 class 不存在，
   回傳空陣列；若 `des` 未設定或指定 view 不存在，回傳伺服器錯誤。
+- `POST /api/subclass/pcid/{pcid}`：需有實驗 MID 權限；只允許在「影片標註」
+  目錄下新增 Playlist class，並建立 inheritance。
+- `DELETE /api/subclass/pcid/{pcid}/{cid}`：需有實驗 MID 權限；只允許刪除
+  「影片標註」下沒有子目錄的 Playlist。會移除 CO 關聯，不刪除共用 object。
 
 實驗目錄權限以 `EXPERIMENTS_OWNER_MID` 與會員 `id` 比對，不依 email
 判斷。目錄 API 會在伺服器端過濾受限 class，並拒絕未授權會員直接查詢
@@ -82,8 +86,9 @@ psql -d postgres -v DBName=YOUR_DATABASE -v API_ROLE=YOUR_API_ROLE -f psql/creat
 `SELECT public.insert_directory_class(parent_cid, '父目錄名稱', '新目錄名稱', true_or_false);`。
 子目錄會自動沿用父目錄的實驗權限；`true_or_false` 用於設定該目錄本身是否
 需要實驗權限。此函式不會移除既有的實驗權限；若要解除限制，請由資料庫
-owner/admin 明確更新 class 欄位。新增目錄請以資料庫 owner/admin 執行；
-此寫入函式不授權給 API role。
+owner/admin 明確更新 class 欄位。初始化腳本有提供 `API_ROLE` 時，只會授予
+該角色執行新增/刪除 Playlist 專用函式的權限；其他目錄仍建議由資料庫
+owner/admin 新增。
 
 ### 4. 安裝並啟動
 

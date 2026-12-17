@@ -207,6 +207,151 @@ REVOKE ALL ON FUNCTION public.insert_directory_class(
     boolean
 ) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public.create_annotation_playlist(
+    p_parent_cid integer,
+    p_playlist_name varchar
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    v_parent_idpath varchar(100);
+    v_parent_namepath varchar(200);
+    v_playlist_cid integer;
+BEGIN
+    IF p_playlist_name IS NULL
+        OR btrim(p_playlist_name) = ''
+        OR char_length(p_playlist_name) > 60 THEN
+        RAISE EXCEPTION 'Playlist name must contain 1 to 60 characters';
+    END IF;
+
+    SELECT annotation.idpath, annotation.namepath
+    INTO v_parent_idpath, v_parent_namepath
+    FROM public.inheritance AS root_relation
+    JOIN public.class AS annotation
+        ON annotation.cid = root_relation.ccid
+    WHERE root_relation.pcid = 0
+        AND annotation.cid = p_parent_cid
+        AND annotation.name = '影片標註'
+        AND annotation.requires_experiment_access IS TRUE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Annotation directory is not configured';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM public.inheritance AS relation
+        JOIN public.class AS playlist ON playlist.cid = relation.ccid
+        WHERE relation.pcid = p_parent_cid
+            AND playlist.name = p_playlist_name
+    ) THEN
+        RAISE EXCEPTION 'A playlist with this name already exists'
+            USING ERRCODE = '23505';
+    END IF;
+
+    INSERT INTO public.class (name, requires_experiment_access)
+    VALUES (p_playlist_name, true)
+    RETURNING cid INTO v_playlist_cid;
+
+    INSERT INTO public.inheritance (pcid, ccid)
+    VALUES (p_parent_cid, v_playlist_cid);
+
+    UPDATE public.class
+    SET namepath = concat_ws(
+            '/',
+            NULLIF(v_parent_namepath, ''),
+            p_playlist_name
+        ),
+        idpath = concat_ws(
+            '/',
+            NULLIF(v_parent_idpath, ''),
+            v_playlist_cid::varchar
+        )
+    WHERE cid = v_playlist_cid;
+
+    RETURN v_playlist_cid;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.create_annotation_playlist(
+    integer,
+    character varying
+) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.delete_annotation_playlist(
+    p_parent_cid integer,
+    p_playlist_cid integer
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.inheritance AS root_relation
+        JOIN public.class AS annotation
+            ON annotation.cid = root_relation.ccid
+        WHERE root_relation.pcid = 0
+            AND annotation.cid = p_parent_cid
+            AND annotation.name = '影片標註'
+            AND annotation.requires_experiment_access IS TRUE
+    ) THEN
+        RAISE EXCEPTION 'Annotation directory is not configured';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.inheritance AS relation
+        JOIN public.class AS playlist
+            ON playlist.cid = relation.ccid
+        WHERE relation.pcid = p_parent_cid
+            AND playlist.cid = p_playlist_cid
+            AND playlist.requires_experiment_access IS TRUE
+    ) THEN
+        RETURN false;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM public.inheritance
+        WHERE pcid = p_playlist_cid
+    ) THEN
+        RAISE EXCEPTION 'Remove child directories before deleting this playlist'
+            USING ERRCODE = '23503';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_class AS relation
+        JOIN pg_catalog.pg_namespace AS namespace
+            ON namespace.oid = relation.relnamespace
+        WHERE namespace.nspname = 'public'
+            AND relation.relname = 'co'
+            AND relation.relkind IN ('r', 'p')
+    ) THEN
+        EXECUTE 'DELETE FROM public.co WHERE cid = $1'
+            USING p_playlist_cid;
+    END IF;
+
+    DELETE FROM public.inheritance
+    WHERE pcid = p_parent_cid AND ccid = p_playlist_cid;
+    DELETE FROM public.class
+    WHERE cid = p_playlist_cid;
+
+    RETURN FOUND;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.delete_annotation_playlist(
+    integer,
+    integer
+) FROM PUBLIC;
+
 SELECT public.insert_directory_class(0, '首頁', '影片觀看', false);
 SELECT public.insert_directory_class(0, '首頁', '實驗總覽', true);
 SELECT public.insert_directory_class(0, '首頁', '實驗編輯', true);
@@ -239,6 +384,11 @@ SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'API_ROLE')
 \gexec
 SELECT format(
     'GRANT SELECT ON public.class, public.inheritance, public.eer_subclass, public.vd_subclass TO %I',
+    :'API_ROLE'
+)
+\gexec
+SELECT format(
+    'GRANT EXECUTE ON FUNCTION public.create_annotation_playlist(integer, character varying), public.delete_annotation_playlist(integer, integer) TO %I',
     :'API_ROLE'
 )
 \gexec
