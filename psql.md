@@ -111,7 +111,7 @@ git push -u origin main
 
 ### 驗收標準
 - [x] `/docs` 能正常開啟並看到自訂端點
-- [ ] `POST /items` 能正確驗證型別（試著傳錯誤型別，觀察 FastAPI 自動回傳的 422 錯誤）
+- [x] `POST /items` 能正確驗證型別（試著傳錯誤型別，觀察 FastAPI 自動回傳的 422 錯誤）
 - [x] 了解建立根目錄的 .gitignore，涵蓋：Python 虛擬環境與快取、pytest、coverage、mypy、ruff 產物、.env 設定檔、FastAPI/Uvicorn log、PostgreSQL 本地資料與備份、VS Code、IDE 與作業系統檔案
 - [x] 學會 `.gitignore`：`!` 取消忽略，例如 !.env.example 會保留範例設定檔。
 - [x] add .env.example，並commit and push確認出現自github repo。
@@ -124,6 +124,9 @@ git push -u origin main
 
 ### Git心得
 - 本機先有 commit 時，GitHub 建立 repository 最好保持完全空白；不要同時勾選建立 README 或 LICENSE，這樣第一次 `git push -u origin main` 最簡單。
+
+### 學習心得
+- 之前沒還有用github去做專案版本管理時，很常會做了改動但要復原時卻找不到或是忘記前一版的程式，學習了git的相關指令並透過github做版本控制對專案的開發會更加便利
 
 ---
 
@@ -290,13 +293,15 @@ python .\app\core\db_test.py
 - [x] Python 程式能成功連上 PostgreSQL
 - [x] 能說明為什麼密碼要放在 `.env` 而不是寫死在程式碼裡（對應你熟悉的環境變數管理概念）
     -因為放在程式碼中在git push時會一起被push上去，若有心人士看到則可對資料庫做修改，且放在.env中，若之後密碼有變更只需針對.env做修改，不用一個一個到程式碼中做修改
-- [ ] Test API and data format (了解Swagger用法，具備測試API能力)
+- [x] Test API and data format (了解Swagger用法，具備測試API能力)
 
 ### 心得
 - VScode Extension: SQLTools PostgreSQL/Cockroach Driver，方便VSCode可以執行SQL
 - psql: 另外建立db帳號 (postgres權限勿濫用)，須要給予public schema建表權限
 - AI coding會建立更清楚的program structures。E.g. routers (REST api path) -> repositories (get data SQL) -> schemas (response model)
 
+### 學習心得
+- 之前在做實驗的時候還沒接觸過資料庫，透過這次上課機會學習建立資料庫與查詢的相關指令
 
 ---
 
@@ -325,7 +330,7 @@ app\main.py
 - [x] 盡量測試，列出問題討論solutions
     - 網頁可透過Ctrl+F5強制重整
     - 網站response status 404但後端terminal顯示200 OK，因為copilot修改路徑後仍忘記加root_path進main.py中
-### 心得
+### 學習心得
 - 在VScode中使用copilot AI coding即便給出完整錯誤訊息也不一定能完整解決問題，有時搭配截圖訊息給AI效果更好
 
 ---
@@ -552,7 +557,9 @@ app.include_router(notes.router)
 - [x] 錯誤情境（找不到資源）回傳正確的 HTTP 狀態碼
 
 ### 學習心得
-- 
+- 透過實作CRUD快速的了解API的運作原理
+- 將程式分成router, schema, core等可以更有效地做檔案控管及修改
+- 大概理解ORM的概念，但還要再透過實作深入理解
 
 ---
 
@@ -822,8 +829,11 @@ FastAPI 端點為 `GET /api/subclass/pcid/{pcid}`，回傳欄位 `pcid`、`paren
 3. vd_object：取得景點詳細資訊
 
 ### 驗收標準
-- [ ] REST API測試
-- [ ] API最小授權原則
+- [x] REST API測試
+- [x] API最小授權原則
+
+## 學習心得
+善用view表作資料查詢
 
 ---
 
@@ -1089,6 +1099,19 @@ login (including `/s115999999/` when deployed under that path).
 - Notes and **subclass** endpoints require a valid JWT whose member still exists in
 the database.
 
+### W06 驗證結果
+- [x] 所有必要 OAuth/JWT 環境變數已設定
+- [x] JWT 與 Session secret 都符合長度要求且彼此不同
+- [x] `public.member` 表存在
+- [x] API role 可 SELECT、INSERT、UPDATE `public.member`
+- [x] API role 可 USAGE/SELECT `public.member_id_seq`
+- [x] 未登入 `GET /api/auth/me` 回傳 401
+- [x] 無效 Bearer JWT 回傳 401
+- [x] 有效 JWT 可以取得登入者資料並回傳 200
+- [x] `POST /api/auth/logout` 回傳 204
+- [x] Google login endpoint 可產生並導向 Google OAuth 302
+- [x] 尚需在瀏覽器完成一次 Google callback、會員新增或更新及實際 cookie 登入
+
 ### Google OAuth / JWT 登入紀錄
 
 本文整理目前 FastAPI 專案的 Google 登入流程、主要程式碼、PostgreSQL schema、部署設定與本次對話中的除錯結果。密碼、OAuth client secret、JWT secret 等值一律不記錄在本文。
@@ -1266,7 +1289,14 @@ callback URL 直接在瀏覽器開啟時沒有 Google 返回的有效 state/code
 - 執行 `psql/createtables.sql` 前先修復目前檔尾未完成的 `SELECT *`。此腳本前段會 `DROP TABLE IF EXISTS notes`，正式 DB 請採非破壞性的 migration 或只執行需要的 member/GRANT SQL。
 
 
-
+## 學習心得
+- 透過Google第三方的OAuth可以節省很多在管理使用者的時間
+- 學到了系統是根據什麼來知道目前的使用者是誰
+  1. 使用者登入
+  2. Google回傳身份
+  3. JWT的subject設為MID
+  4. JWT放進Cookie
+  5. 後續請求都戴上Cookie
 ---
 
 > # Postgresql

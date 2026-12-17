@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as ApiPath
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -84,6 +85,11 @@ class HtmlCssOnlyStaticFiles(StaticFiles):
         return response
 
 
+class Item(BaseModel):
+    name: str
+    price: float
+
+
 @api_router.get("/health")
 def health_check():
     return {"status": "ok"}
@@ -92,6 +98,11 @@ def health_check():
 @api_router.get("/version")
 def version_check():
     return {"version": "0.1.0"}
+
+
+@api_router.post("/items", response_model=Item)
+def create_item(item: Item) -> Item:
+    return item
 
 
 @api_router.get(

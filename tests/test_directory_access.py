@@ -3,11 +3,39 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from app import main
+from core.db import get_db
+from core.security import get_current_member
 from repositories.subclasses import delete_annotation_playlist
 from routers import subclass
 from schemas.subclasses import PlaylistCreate
+
+
+class ItemApiTests(TestCase):
+    def setUp(self) -> None:
+        self.client = TestClient(main.app)
+
+    def test_post_items_returns_validated_item(self) -> None:
+        response = self.client.post(
+            "/api/items",
+            json={"name": "Notebook", "price": 120.5},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"name": "Notebook", "price": 120.5},
+        )
+
+    def test_post_items_rejects_invalid_price(self) -> None:
+        response = self.client.post(
+            "/api/items",
+            json={"name": "Notebook", "price": "not-a-number"},
+        )
+
+        self.assertEqual(response.status_code, 422)
 
 
 class DirectoryAccessTests(TestCase):
@@ -22,6 +50,35 @@ class DirectoryAccessTests(TestCase):
             "cid": 20,
             "requires_experiment_access": True,
         }
+
+    def test_subclass_endpoint_requires_authentication(self) -> None:
+        response = TestClient(main.app).get("/api/subclass/pcid/0")
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_subclass_endpoint_returns_view_rows_when_authenticated(self) -> None:
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[get_current_member] = lambda: self.member
+        self.addCleanup(main.app.dependency_overrides.clear)
+
+        with (
+            patch(
+                "routers.subclass.get_class_requires_experiment_access",
+                return_value=False,
+            ),
+            patch(
+                "routers.subclass.get_subclasses_by_pcid",
+                return_value=[self.public_class],
+            ),
+            patch(
+                "routers.subclass.has_experiment_access",
+                return_value=False,
+            ),
+        ):
+            response = TestClient(main.app).get("/api/subclass/pcid/10")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [self.public_class])
 
     def test_root_hides_experiment_classes_from_non_owner(self) -> None:
         rows = [self.public_class, self.experiment_class]
