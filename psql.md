@@ -1,3 +1,4 @@
+https://github.com/BPang724/api.git
 # FastAPI + PostgreSQL 後端系統開發：12 週實作課程
 
 > 針對已有全端開發與系統架構背景的學習者設計，跳過基礎語法複習，直接進入後端系統的實務建構。每週包含：學習目標、為什麼這樣安排、實作步驟、本週練習、驗收標準。
@@ -4068,13 +4069,13 @@ DOM / UI
 確認主要 User Flow 都可以正常完成：
 
 ```text
-[ ] Login / Logout
-[ ] 查詢
-[ ] 新增
-[ ] 修改
-[ ] 刪除
-[ ] 權限檢查
-[ ] 錯誤處理
+[x] Login / Logout
+[x] 查詢
+[x] 新增
+[x] 修改
+[x] 刪除
+[x] 權限檢查
+[x] 錯誤處理
 ```
 
 ### 2. 部署基本架構
@@ -4163,10 +4164,10 @@ https://api.example.com
 兩者 Origin 不同，需要正確設定 CORS。部署前確認：
 
 ```text
-[ ] Production Frontend Origin 已加入允許清單
-[ ] localhost 僅保留開發使用
-[ ] 不隨意使用 Access-Control-Allow-Origin: *
-[ ] Cookie / Credentials 設定正確
+[x] Production Frontend Origin 已加入允許清單
+[x] localhost 僅保留開發使用
+[x] 不隨意使用 Access-Control-Allow-Origin: *
+[x] Cookie / Credentials 設定正確
 ```
 
 ### 5. 公開部署前 Checklist
@@ -4304,11 +4305,11 @@ assert
 
 期末不用建立完整 Test Suite。建議至少選 3～5 個核心測試：
 
-[ ] /health → 200
-[ ] 正常查詢 → 200
-[ ] 找不到資料 → 404
-[ ] 未登入存取受保護 API → 401
-[ ] 沒有權限執行操作 → 403
+- [x] /health → 200
+- [x] 正常查詢 → 200
+- [x] 找不到資料 → 404
+- [x] 未登入存取受保護 API → 401
+- [x] 沒有權限執行操作 → 403
 
 例如：
 
@@ -4456,26 +4457,25 @@ Test data 是否會污染正式 DB？
 ```
 
 ### 14. W12 最終 Checklist
+- [x] 核心功能完成
+- [x] Frontend → API → DB 正常
+- [x] Login / Permission 正常
 
-[ ] 核心功能完成
-[ ] Frontend → API → DB 正常
-[ ] Login / Permission 正常
+- [x] HTTPS / Reverse Proxy 設定正確
+- [ ] Secrets 使用 Environment Variables
+- [x] .env 未進 GitHub
+- [x] CORS 設定正確
+- [x] Backend 沒有不必要地直接暴露
 
-[ ] HTTPS / Reverse Proxy 設定正確
-[ ] Secrets 使用 Environment Variables
-[ ] .env 未進 GitHub
-[ ] CORS 設定正確
-[ ] Backend 沒有不必要地直接暴露
+- [x] pytest 可以執行
+- [x] 核心 API 至少有基本測試
+- [ ] 部署後網址 Smoke Test 正常
 
-[ ] pytest 可以執行
-[ ] 核心 API 至少有基本測試
-[ ] 部署後網址 Smoke Test 正常
+- [x] Console 無重大 Error
+- [x] Network 無異常 Request
+- [x] 主要 User Flow 已人工測試
 
-[ ] Console 無重大 Error
-[ ] Network 無異常 Request
-[ ] 主要 User Flow 已人工測試
-
-[ ] 公開 Deployment URL 可以 Demo
+- [x] 公開 Deployment URL 可以 Demo
 
 > 完成專案不是「程式可以跑」而已，而是核心功能可測試、可安全部署，最後能從公開網址完整 Demo。
 > **藉由此過程學習到完整系統架構，更清楚如何AI coding**
