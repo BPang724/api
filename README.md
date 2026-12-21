@@ -66,7 +66,14 @@ psql -d postgres -v DBName=YOUR_DATABASE -v API_ROLE=YOUR_API_ROLE -f psql/creat
 
 - 公開：`影片觀看`
 - 僅有實驗 MID 權限：`實驗總覽`、`實驗編輯`、`影片標註`、`實驗比較`、
-  `執行紀錄`
+  `執行紀錄`、`大綱生成`
+
+既有資料庫可由 owner/admin 執行以下指令，將「大綱生成」新增到 root；
+若 root 已有同名目錄，會沿用既有 class：
+
+```sql
+SELECT public.insert_directory_class(0, '首頁', '大綱生成', true);
+```
 
 - `GET /api/root`：回傳 root class（`pcid=0`）的直接子 class。
 - `GET /api/subclass/pcid/{pcid}`：回傳指定 parent class 的直接子 class。

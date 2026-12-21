@@ -610,6 +610,7 @@ SELECT public.insert_directory_class(0, '首頁', '實驗編輯', true);
 SELECT public.insert_directory_class(0, '首頁', '影片標註', true);
 SELECT public.insert_directory_class(0, '首頁', '實驗比較', true);
 SELECT public.insert_directory_class(0, '首頁', '執行紀錄', true);
+SELECT public.insert_directory_class(0, '首頁', '大綱生成', true);
 
 UPDATE public.class AS video_class
 SET requires_experiment_access = false

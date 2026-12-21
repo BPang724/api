@@ -4173,24 +4173,24 @@ https://api.example.com
 ### 5. 公開部署前 Checklist
 
 ```text
-[ ] Frontend / API 使用 HTTPS
-[ ] 沒有 Mixed Content
+[x] Frontend / API 使用 HTTPS
+[x] 沒有 Mixed Content
 
-[ ] .env 沒有 Push 到 GitHub
-[ ] Frontend 沒有 Client Secret / DB Password
-[ ] Production CORS 設定正確
+[x] .env 沒有 Push 到 GitHub
+[x] Frontend 沒有 Client Secret / DB Password
+[x] Production CORS 設定正確
 
-[ ] API 有 Authentication
-[ ] 敏感操作有 Authorization
-[ ] Rate Limiting 已檢查
+[x] API 有 Authentication
+[x] 敏感操作有 Authorization
+[x] Rate Limiting 已檢查
 
-[ ] 沒有測試密碼
-[ ] 沒有真實個資
-[ ] 沒有 Debug Token / Secret
+[x] 沒有測試密碼
+[x] 沒有真實個資
+[x] 沒有 Debug Token / Secret
 
-[ ] Console 沒有重大 Error
-[ ] Network Request 正常
-[ ] 公開 URL 可以正常操作
+[x] Console 沒有重大 Error
+[x] Network Request 正常
+[x] 公開 URL 可以正常操作
 ```
 
 ### 6. 最小 pytest：先知道「自動測試」是什麼
