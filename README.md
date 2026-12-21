@@ -33,6 +33,10 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 `EXPERIMENTS_OWNER_MID` 為 `public.member.id`。未設定時，登入會員不會取得
 實驗區權限；`/api/auth/me` 會以 `can_access_experiments` 回傳判斷結果。
 
+DEMO 串接實驗機時，設定 `WORKER_BASE_URL` 為 Web API 主機可連線的 Worker
+URL（例如 `http://worker-host:8000`），並可用 `WORKER_HTTP_TIMEOUT_SECONDS`
+設定 HTTP 連線逾時。Worker URL 不得放入前端設定。
+
 ### 2. 建立會員表
 
 在應用程式使用的 PostgreSQL 資料庫中執行 `psql/create_member.sql`。
@@ -114,6 +118,40 @@ owner/admin 新增。
 pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
+
+### 5. DEMO 實驗執行 API
+
+在既有 OREL 資料庫中先執行 `psql/create_experiment_tables.sql`。此腳本會
+建立 `lab_experiments`、`lab_runs`、`lab_run_video_results` 與
+`lab_experiment_videos`；最後一張表只在 Worker 回報成功後建立影片與實驗的關聯。
+執行 API 的資料庫角色須有這些資料表的讀寫權限。若由管理員執行腳本，可授權：
+
+```sql
+GRANT SELECT, INSERT, UPDATE ON public.lab_experiments, public.lab_runs,
+    public.lab_run_video_results, public.lab_experiment_videos TO dev_user;
+```
+
+- `GET /api/experiments`：載入已儲存的設定。
+- `POST /api/experiments/check-duplicates`：依後端重新計算的 hash 查重。
+- `POST /api/experiments`：儲存設定；相同 hash 可在使用者確認後另存。
+- `POST /api/runs`：以 `{experiment_id, playlist_id}` 啟動；後端查 Playlist、
+  影片與 Ground Truth，再呼叫 Worker `POST /run`。Worker 接收字串型態的
+  `playlist_id` 與 `videos[].video_id`、網址欄位 `videos[].url_or_path`，
+  Web 資料庫仍以整數保存 Playlist 與影片 ID。
+- `GET /api/runs/{run_id}`：代理查詢 Worker 狀態；`succeeded` 時保存每支影片結果
+  並冪等建立 Video ↔ Experiment 關聯。
+
+Config hash 使用 SHA-256。Hash 輸入固定為
+`schema_version`、`video_source`、`tolerance_seconds`、`pre_scan`、
+`frame_detection`；遞迴排序物件 key、保留 `null`、移除 JavaScript
+`undefined`，數值以有限 IEEE-754 值的最短往返十進位表示，再展開成一般十進位
+格式。物件 key 限 ASCII；整數限 JavaScript safe integer 範圍。Python 與 JavaScript
+共用 `api/tests/fixtures/config_hash_vectors.json` 測試向量。
+
+目前 workspace 不含 GPU Worker 原始碼；Worker 端仍須使用同一 hash helper/
+向量，並在 `POST /run` 的執行緒建立及 GPU lock 之前拒絕非 `playlist` 或 hash
+不符的請求（HTTP 400）。本 Web API 端只會組出 `playlist` payload。DEMO 新增路由
+暫不做使用者驗權；驗權仍列為下一階段。
 
 登入入口為 `/api/auth/google/login`，Google callback 為
 `/api/auth/google/callback`。登入後 `/api/auth/me` 回傳目前會員；

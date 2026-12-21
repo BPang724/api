@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as ApiPath
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,7 @@ from repositories.subclasses import (
     get_subclasses_by_pcid,
 )
 from routers.auth import router as auth_router
+from routers.experiments import router as experiments_router
 from routers.notes import router as notes_router
 from routers.subclass import router as subclass_router
 from schemas.videos import (
@@ -48,6 +49,12 @@ app = FastAPI(
     redoc_url="/api/redoc",
     openapi_url="/api/openapi.json",
     root_path="/s115321529",
+    openapi_tags=[
+        {
+            "name": "experiments",
+            "description": "Experiment configuration and GPU runs.",
+        }
+    ],
 )
 api_router = APIRouter(prefix="/api")
 
@@ -62,6 +69,7 @@ if session_secret:
     )
 
 api_router.include_router(auth_router)
+api_router.include_router(experiments_router)
 api_router.include_router(notes_router)
 api_router.include_router(subclass_router)
 

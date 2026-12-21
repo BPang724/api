@@ -1,0 +1,38 @@
+[
+  {
+    "name": "nested-keys-null-and-integer-floats",
+    "config": {
+      "schema_version": "1.0",
+      "video_source": "playlist",
+      "tolerance_seconds": 2.0,
+      "pre_scan": {
+        "z_null": null,
+        "a_values": [1, 1.25, 0.000001]
+      },
+      "frame_detection": {
+        "enabled": false,
+        "prompt": "投影片"
+      }
+    },
+    "canonical": "{\"frame_detection\":{\"enabled\":false,\"prompt\":\"投影片\"},\"pre_scan\":{\"a_values\":[1,1.25,0.000001],\"z_null\":null},\"schema_version\":\"1.0\",\"tolerance_seconds\":2,\"video_source\":\"playlist\"}",
+    "sha256": "73b6861231983fb603e57f72ef97ea82c48810e4e7d2ab608f48fa3ba4215929"
+  },
+  {
+    "name": "exponents-and-negative-zero",
+    "config": {
+      "schema_version": "1.1",
+      "video_source": "playlist",
+      "tolerance_seconds": 1e-7,
+      "pre_scan": {
+        "scale": 1e+15,
+        "zero": -0.0
+      },
+      "frame_detection": {
+        "ratio": 0.0000001
+      }
+    },
+    "canonical": "{\"frame_detection\":{\"ratio\":0.0000001},\"pre_scan\":{\"scale\":1000000000000000,\"zero\":0},\"schema_version\":\"1.1\",\"tolerance_seconds\":0.0000001,\"video_source\":\"playlist\"}",
+    "sha256": "8097eb60c0659d6298ee235ba0e391a99016d55cd0ade63ed388ca88c173be74"
+  }
+]
+
