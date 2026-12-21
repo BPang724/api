@@ -85,13 +85,16 @@ SELECT public.insert_directory_class(0, '首頁', '大綱生成', true);
   欄位，並回傳其指定 view 中 `cid` 相符的所有欄位。若沒有 view 對照，
   則回傳該 class 透過 CO 關聯的 video objects。若 class 不存在，回傳空陣列；
   若 `des` 未設定或指定 view 不存在，回傳伺服器錯誤。
+  Playlist 影片與直接回傳的 video objects 使用 `vid` 表示影片的整數編號，
+  數值對應資料庫的 `object.oid`，並非 YouTube 影片 ID；其他 view 欄位不變。
 - `POST /api/root/co/{cid}`：需有實驗 MID 權限；只允許在「影片標註」下的
   Playlist 新增 YouTube 影片，JSON body 為 `{"source_url":"https://youtu.be/..."}`。
   API 以 YouTube oEmbed 取得標題，建立 object，並透過 CO 關聯到 Playlist；
-  同一 Playlist 不可重複新增相同影片。
-- `PUT /api/root/co/{cid}/{oid}/ground-truth`：需有實驗 MID 權限；只允許更新
+  同一 Playlist 不可重複新增相同影片。回傳資料中的影片編號為 `vid`。
+- `PUT /api/root/co/{cid}/{vid}/ground-truth`：需有實驗 MID 權限；只允許更新
   CO 關聯到指定 Playlist 的 video object。JSON body 為
   `{"ground_truth":[12,45,103]}`，數值代表整數秒，必須介於 0 至 359999 且不可重複。
+  回傳 `vid` 與更新後的 `ground_truth`。
   時間點存在共用的 `object.ground_truth` 欄位，因此同一 object 被多個 Playlist
   關聯時會共用時間點；編輯或刪除時間點時以完整陣列取代。
 - `POST /api/subclass/pcid/{pcid}`：需有實驗 MID 權限；只允許在「影片標註」
@@ -164,3 +167,61 @@ Config hash 使用 SHA-256。Hash 輸入固定為
 目前 Notes 尚未歸屬特定會員；此階段只限制必須登入，登入會員之間仍共用
 同一組 Notes。若要讓每人只能存取自己的資料，需再為 Notes 加入 `member_id`
 欄位並將所有查詢限制在目前會員。
+
+### 6. Outline Generation、逐字稿與歷史紀錄
+
+大綱功能使用既有 `GET /api/root/co/{cid}` 讀取 Playlist 影片與
+`ground_truth`，並新增逐字稿及 Outline API。除下列影片觀看大綱查詢外，
+這些端點要求登入且具有實驗區權限。
+外接 LLM 的 Base URL、API Key 與逾時只由 API 主機讀取，絕不可放進前端。
+
+在 `api/.env` 設定以下項目；這裡以 Google AI Studio Gemini API 為例。請在
+Google AI Studio 建立 API Key，僅填入 API 主機的 `.env`；模型 ID 必須是該 API 支援的名稱：
+
+```env
+OPENAI_COMPATIBLE_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+OPENAI_COMPATIBLE_API_KEY=your-google-ai-studio-api-key
+OUTLINE_MODELS=gemini-3.8-flash
+OUTLINE_LLM_TIMEOUT_SECONDS=120
+OUTLINE_LLM_MAX_OUTPUT_TOKENS=1000
+WHISPER_MODEL=base
+```
+
+逐字稿使用 CPU int8 的 `faster-whisper`，模型可選 `tiny` 或 `base`，首次執行會下載模型。
+目前將 PyAV 限制在 19 以下，因 `faster-whisper` 1.2.1 仍傳入 PyAV 19 已移除的
+`metadata_errors` 參數；請依 `requirements.txt` 安裝相容版本。
+音訊由 `yt-dlp` 下載至暫存目錄，完成或失敗後會移除暫存音訊。轉錄任務狀態存於
+PostgreSQL，API 以背景工作處理並限制同一 API process 一次只執行一個轉錄任務；
+請以單一 Uvicorn worker 部署，避免多個 process 各自啟動一個轉錄 worker。
+目前 API 程序重啟時不會自動恢復 queued/running 任務；若轉錄途中重新啟動，
+請重新建立逐字稿任務。
+
+在資料庫 owner/admin 確認目標資料庫後執行下列非破壞性遷移。此專案不會在 API 啟動時
+自動修改資料庫：
+
+```powershell
+psql -d YOUR_DATABASE -f psql/create_outline_tables.sql
+```
+
+API 執行角色需對 `video_transcripts`、`transcript_segments`、
+`video_transcription_tasks`、`outline_experiments` 具備 `SELECT`、`INSERT`、
+`UPDATE` 權限；可由資料庫 owner/admin 依實際角色授權。
+
+- `POST /api/transcripts/generate`：以 `{playlist_id, video_id}` 建立轉錄任務，回傳 task ID。
+- `GET /api/transcripts/tasks/{task_id}`：輪詢 queued/running/succeeded/failed 狀態及進度。
+- `GET /api/transcripts/latest?playlist_id=...&video_id=...`：載入影片最近一份逐字稿。
+- `GET /api/transcripts/{transcript_id}?playlist_id=...`：載入逐字稿片段；可用
+  `start_sec`、`end_sec` 篩選重疊區間。
+- `GET /api/outlines/models`：取得由 `OUTLINE_MODELS` 設定的模型清單。
+- `POST /api/outlines/generate`：以 Ground Truth 區間逐段呼叫外接 LLM，回傳可編輯預覽，
+  不會寫入資料庫；遇到 HTTP 503 會以短暫退避最多重試 3 次，仍失敗時回傳服務暫時不可用。
+- `POST /api/outlines`：將確認後的 Prompt、模型、Ground Truth 快照與大綱 sections
+  新增為一筆歷史紀錄。
+- `GET /api/outlines?playlist_id=...&video_id=...`、`GET /api/outlines/{outline_id}`：
+  載入歷史設定及完整大綱。
+- `GET /api/videos/{youtube_video_id}/outline`：公開查詢該 YouTube 影片最近儲存的大綱，
+  只回傳區間、標題及摘要，不包含 Prompt、模型或其他實驗資料。
+
+目前逐字稿以 Whisper 轉錄為主，CC 字幕尚未串接；Outline 歷史可載入與保存，
+比較 UI 尚未實作。執行 API 測試不會呼叫真實 LLM 或 YouTube；實際端到端使用前需先
+安裝 `requirements.txt`、套用上述 SQL 並設定可用的服務 URL／Key／模型 ID。

@@ -90,7 +90,7 @@ class AnnotationVideoApiTests(TestCase):
         )
         self.created_video = {
             "cid": 21,
-            "oid": 31,
+            "vid": 31,
             "title": "A lesson",
             "class": "video",
             "sourceurl": "https://www.youtube.com/watch?v=Abcdefgh_12",
@@ -184,6 +184,41 @@ class AnnotationVideoApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 403)
+
+    def test_video_endpoints_expose_vid_in_responses(self) -> None:
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[get_current_member] = lambda: Mock(id=12)
+        self.addCleanup(main.app.dependency_overrides.clear)
+        with (
+            patch("core.security.has_experiment_access", return_value=True),
+            patch("app.main.has_experiment_access", return_value=True),
+            patch("app.main.get_class_requires_experiment_access", return_value=True),
+            patch("app.main.get_co_by_cid", return_value=[self.created_video]),
+            patch("app.main.is_annotation_playlist", return_value=True),
+            patch("app.main.fetch_youtube_title", return_value="A lesson"),
+            patch("app.main.create_annotation_video", return_value=self.created_video),
+            patch(
+                "app.main.set_annotation_video_ground_truth",
+                return_value={"vid": 31, "ground_truth": [12, 45]},
+            ),
+        ):
+            client = TestClient(main.app)
+            listed = client.get("/api/root/co/21")
+            created = client.post(
+                "/api/root/co/21",
+                json={"source_url": "https://youtu.be/Abcdefgh_12"},
+            )
+            updated = client.put(
+                "/api/root/co/21/31/ground-truth",
+                json={"ground_truth": [12, 45]},
+            )
+
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(listed.json(), [self.created_video])
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json(), self.created_video)
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json(), {"vid": 31, "ground_truth": [12, 45]})
 
     def test_maps_unavailable_video_to_validation_error(self) -> None:
         with (
@@ -307,6 +342,7 @@ class AnnotationVideoApiTests(TestCase):
             "public.create_annotation_video",
             str(self.db.execute.call_args.args[0]),
         )
+        self.assertIn("oid AS vid", str(self.db.execute.call_args.args[0]))
         self.db.commit.assert_called_once_with()
 
     def test_playlist_co_query_uses_object_relationships_when_unmapped(self) -> None:
@@ -325,7 +361,7 @@ class AnnotationVideoApiTests(TestCase):
             str(self.db.execute.call_args.args[0]),
         )
 
-    def test_response_model_preserves_database_field_names(self) -> None:
+    def test_response_model_exposes_vid(self) -> None:
         response = AnnotationVideoResponse.model_validate(self.created_video)
 
         self.assertEqual(response.model_dump(by_alias=True), self.created_video)
@@ -345,7 +381,7 @@ class AnnotationVideoApiTests(TestCase):
         update = AnnotationVideoGroundTruthUpdate(
             ground_truth=[45, 12]
         )
-        expected = {"oid": 31, "ground_truth": [12, 45]}
+        expected = {"vid": 31, "ground_truth": [12, 45]}
         with (
             patch("app.main.is_annotation_playlist", return_value=True),
             patch(
@@ -356,7 +392,7 @@ class AnnotationVideoApiTests(TestCase):
             result = main.update_root_co_video_ground_truth(
                 update,
                 cid=21,
-                oid=31,
+                vid=31,
                 db=self.db,
             )
 
@@ -380,7 +416,7 @@ class AnnotationVideoApiTests(TestCase):
                 main.update_root_co_video_ground_truth(
                     update,
                     cid=21,
-                    oid=31,
+                    vid=31,
                     db=self.db,
                 )
 
@@ -400,7 +436,7 @@ class AnnotationVideoApiTests(TestCase):
 
     def test_ground_truth_response_preserves_integer_seconds(self) -> None:
         response = AnnotationVideoGroundTruthResponse.model_validate(
-            {"oid": 31, "ground_truth": [12, 45]}
+            {"vid": 31, "ground_truth": [12, 45]}
         )
 
         self.assertEqual(response.ground_truth, [12, 45])
@@ -421,7 +457,7 @@ class AnnotationVideoApiTests(TestCase):
 
         self.assertEqual(
             updated,
-            {"oid": 31, "ground_truth": [12, 45]},
+            {"vid": 31, "ground_truth": [12, 45]},
         )
         self.assertIn(
             "public.set_annotation_video_ground_truth",
@@ -443,5 +479,9 @@ class AnnotationVideoApiTests(TestCase):
 
         self.assertIn(
             "entity.ground_truth",
+            str(self.db.execute.call_args.args[0]),
+        )
+        self.assertIn(
+            "entity.oid AS vid",
             str(self.db.execute.call_args.args[0]),
         )

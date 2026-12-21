@@ -15,7 +15,7 @@ def _get_video_objects_by_cid(
             """
             SELECT
                 relation.cid,
-                entity.oid,
+                entity.oid AS vid,
                 relation.rank,
                 relation.mg,
                 entity.title,
@@ -120,7 +120,7 @@ def create_annotation_video(
     row = db.execute(
         text(
             """
-            SELECT *
+            SELECT cid, oid AS vid, title, class, sourceurl, rank, mg
             FROM public.create_annotation_video(
                 :cid,
                 CAST(:title AS varchar),
@@ -161,4 +161,4 @@ def set_annotation_video_ground_truth(
         },
     ).mappings().one()
     db.commit()
-    return {"oid": oid, "ground_truth": row["ground_truth"]}
+    return {"vid": oid, "ground_truth": row["ground_truth"]}

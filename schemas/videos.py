@@ -26,7 +26,7 @@ class AnnotationVideoResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     cid: int
-    oid: int
+    vid: int
     title: str
     object_class: str = Field(alias="class")
     source_url: str = Field(alias="sourceurl")
@@ -51,5 +51,5 @@ class AnnotationVideoGroundTruthUpdate(BaseModel):
 
 
 class AnnotationVideoGroundTruthResponse(BaseModel):
-    oid: int
+    vid: int
     ground_truth: list[int]

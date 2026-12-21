@@ -28,6 +28,8 @@ from repositories.subclasses import (
 from routers.auth import router as auth_router
 from routers.experiments import router as experiments_router
 from routers.notes import router as notes_router
+from routers.outlines import router as outlines_router
+from routers.outlines import viewer_router as viewer_outlines_router
 from routers.subclass import router as subclass_router
 from schemas.videos import (
     AnnotationVideoCreate,
@@ -53,6 +55,10 @@ app = FastAPI(
         {
             "name": "experiments",
             "description": "Experiment configuration and GPU runs.",
+        },
+        {
+            "name": "outlines",
+            "description": "Video transcripts, outline generation, and history.",
         }
     ],
 )
@@ -71,6 +77,8 @@ if session_secret:
 api_router.include_router(auth_router)
 api_router.include_router(experiments_router)
 api_router.include_router(notes_router)
+api_router.include_router(outlines_router)
+api_router.include_router(viewer_outlines_router)
 api_router.include_router(subclass_router)
 
 # 取得 main.py 的路徑，並往上退三層找到專案根目錄，再指向 webui
@@ -209,7 +217,7 @@ def create_root_co_video(
 
 
 @api_router.put(
-    "/root/co/{cid}/{oid}/ground-truth",
+    "/root/co/{cid}/{vid}/ground-truth",
     tags=["root"],
     response_model=AnnotationVideoGroundTruthResponse,
     dependencies=[Depends(get_experiment_member)],
@@ -217,7 +225,7 @@ def create_root_co_video(
 def update_root_co_video_ground_truth(
     update: AnnotationVideoGroundTruthUpdate,
     cid: int = ApiPath(ge=0),
-    oid: int = ApiPath(gt=0),
+    vid: int = ApiPath(gt=0),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     """Replace the shared Ground Truth seconds for a playlist video object."""
@@ -229,7 +237,7 @@ def update_root_co_video_ground_truth(
         return set_annotation_video_ground_truth(
             db,
             cid,
-            oid,
+            vid,
             update.ground_truth,
         )
     except DBAPIError as exc:
