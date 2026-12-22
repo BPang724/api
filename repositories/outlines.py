@@ -4,6 +4,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.config import outline_object_ids_enabled
+
 
 def get_annotation_video(
     db: Session,
@@ -308,14 +310,25 @@ def list_outlines(
     playlist_id: int,
     video_id: int,
 ) -> list[dict[str, Any]]:
+    object_ids = outline_object_ids_enabled()
+    identifier = (
+        "CAST(outline.eid AS varchar)" if object_ids else "outline.outline_id"
+    )
+    relation = (
+        "JOIN public.orel AS relation ON relation.oid1 = outline.eid "
+        "AND relation.oid2 = outline.video_oid"
+        if object_ids else ""
+    )
     rows = db.execute(
         text(
-            """
-            SELECT outline_id, playlist_id, video_oid AS video_id,
-                transcript_id, model, prompt, created_at
-            FROM public.outline_experiments
-            WHERE playlist_id = :playlist_id AND video_oid = :video_id
-            ORDER BY created_at DESC, outline_id DESC
+            f"""
+            SELECT {identifier} AS outline_id, outline.playlist_id,
+                outline.video_oid AS video_id, outline.transcript_id,
+                outline.model, outline.prompt, outline.created_at
+            FROM public.outline_experiments AS outline
+            {relation}
+            WHERE outline.playlist_id = :playlist_id AND outline.video_oid = :video_id
+            ORDER BY outline.created_at DESC, outline.outline_id DESC
             """
         ),
         {"playlist_id": playlist_id, "video_id": video_id},
@@ -327,14 +340,31 @@ def get_outline(
     db: Session,
     outline_id: str,
 ) -> dict[str, Any] | None:
+    object_ids = outline_object_ids_enabled()
+    identifier = (
+        "CAST(outline.eid AS varchar)" if object_ids else "outline.outline_id"
+    )
+    relation = (
+        "JOIN public.orel AS relation ON relation.oid1 = outline.eid "
+        "AND relation.oid2 = outline.video_oid"
+        if object_ids else ""
+    )
+    gt_timestamps = "relation.descript->'gt_timestamps'" if object_ids else "outline.gt_timestamps"
+    sections = "relation.descript->'sections'" if object_ids else "outline.sections"
+    where = (
+        "(outline.outline_id = :outline_id OR CAST(outline.eid AS varchar) = :outline_id)"
+        if object_ids else "outline.outline_id = :outline_id"
+    )
     row = db.execute(
         text(
-            """
-            SELECT outline_id, playlist_id, video_oid AS video_id,
-                transcript_id, model, prompt, gt_timestamps, sections,
-                created_at
-            FROM public.outline_experiments
-            WHERE outline_id = :outline_id
+            f"""
+            SELECT {identifier} AS outline_id, outline.playlist_id,
+                outline.video_oid AS video_id, outline.transcript_id,
+                outline.model, outline.prompt, {gt_timestamps} AS gt_timestamps,
+                {sections} AS sections, outline.created_at
+            FROM public.outline_experiments AS outline
+            {relation}
+            WHERE {where}
             """
         ),
         {"outline_id": outline_id},
@@ -346,11 +376,19 @@ def get_latest_viewer_outline(
     db: Session,
     source_url: str,
 ) -> dict[str, Any] | None:
+    object_ids = outline_object_ids_enabled()
+    sections = "relation.descript->'sections'" if object_ids else "outline.sections"
+    relation = (
+        "JOIN public.orel AS relation ON relation.oid1 = outline.eid "
+        "AND relation.oid2 = outline.video_oid"
+        if object_ids else ""
+    )
     row = db.execute(
         text(
-            """
-            SELECT outline.sections
+            f"""
+            SELECT {sections} AS sections
             FROM public.outline_experiments AS outline
+            {relation}
             JOIN public.object AS video ON video.oid = outline.video_oid
             WHERE video.class = 'video' AND video.sourceurl = :source_url
             ORDER BY outline.created_at DESC, outline.outline_id DESC

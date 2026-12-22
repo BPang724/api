@@ -42,7 +42,9 @@ def read_subclasses_by_pcid(
             detail="This account does not have access to experiment data.",
         )
 
-    rows = get_subclasses_by_pcid(db, id)
+    rows = get_subclasses_by_pcid(
+        db, id, include_restricted=can_access_experiments
+    )
     if can_access_experiments:
         return rows
     return [

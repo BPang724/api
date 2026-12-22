@@ -133,14 +133,6 @@ def _transcript_or_404(
     return transcript
 
 
-@router.get(
-    "/outlines/models",
-    response_model=list[str],
-)
-def read_outline_models() -> list[str]:
-    return get_available_outline_models()
-
-
 @router.post(
     "/transcripts/generate",
     response_model=TranscriptTaskResponse,

@@ -2,21 +2,35 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 
-def get_subclasses_by_pcid(db: Session, pcid: int) -> list[dict[str, object]]:
+def get_subclasses_by_pcid(
+    db: Session,
+    pcid: int,
+    *,
+    include_restricted: bool = True,
+) -> list[dict[str, object]]:
     statement = text(
         """
         SELECT
-            pcid,
-            parent_name,
-            cid,
-            child_name,
-            requires_experiment_access
-        FROM public.vd_subclass
-        WHERE pcid = :pcid
-        ORDER BY cid
+            directory.pcid,
+            directory.parent_name,
+            directory.cid,
+            directory.child_name,
+            directory.requires_experiment_access,
+            EXISTS (
+                SELECT 1
+                FROM public.vd_subclass AS child
+                WHERE child.pcid = directory.cid
+                    AND (:include_restricted
+                        OR child.requires_experiment_access IS FALSE)
+            ) AS has_children
+        FROM public.vd_subclass AS directory
+        WHERE directory.pcid = :pcid
+        ORDER BY directory.cid
         """
     )
-    rows = db.execute(statement, {"pcid": pcid}).mappings()
+    rows = db.execute(
+        statement, {"pcid": pcid, "include_restricted": include_restricted}
+    ).mappings()
     return [dict(row) for row in rows]
 
 

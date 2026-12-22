@@ -65,6 +65,13 @@ class ExperimentCreate(ExperimentConfig):
         return value
 
 
+class ExperimentObjectCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    object_class: Literal["experiment"] = Field(alias="class")
+    data: ExperimentCreate
+
+
 class ExperimentResponse(ExperimentConfig):
     experiment_id: str
     experiment_name: str
@@ -75,6 +82,21 @@ class ExperimentResponse(ExperimentConfig):
 class DuplicateCheckResponse(BaseModel):
     config_hash: str
     matches: list[ExperimentResponse]
+
+
+class OverviewExperiment(BaseModel):
+    experiment_id: str
+    experiment_name: str
+    playlist_id: int | None
+    playlist_name: str | None
+    precision: float | None = Field(ge=0, le=1, allow_inf_nan=False)
+    recall: float | None = Field(ge=0, le=1, allow_inf_nan=False)
+    f1: float | None = Field(ge=0, le=1, allow_inf_nan=False)
+
+
+class ExperimentOverviewResponse(BaseModel):
+    experiment_count: int = Field(ge=0)
+    experiments: list[OverviewExperiment]
 
 
 class RunCreate(BaseModel):

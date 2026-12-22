@@ -13,6 +13,9 @@ from repositories.outlines import get_latest_viewer_outline
 
 class ViewerOutlineRepositoryTests(TestCase):
     def test_selects_latest_outline_for_matching_video_url(self) -> None:
+        object_ids = patch("repositories.outlines.outline_object_ids_enabled", return_value=False)
+        object_ids.start()
+        self.addCleanup(object_ids.stop)
         engine = create_engine("sqlite://")
         self.addCleanup(engine.dispose)
         with engine.begin() as connection:
@@ -116,15 +119,8 @@ class OutlineApiTests(TestCase):
         main.app.dependency_overrides[get_experiment_member] = lambda: Mock()
         self.addCleanup(main.app.dependency_overrides.clear)
 
-    def test_models_endpoint_returns_configured_models(self) -> None:
-        with patch(
-            "routers.outlines.get_available_outline_models",
-            return_value=["gemini-3.8-flash"],
-        ):
-            response = TestClient(main.app).get("/api/outlines/models")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), ["gemini-3.8-flash"])
+    def test_model_list_does_not_require_a_separate_endpoint(self) -> None:
+        self.assertNotIn("/api/outlines/models", main.app.openapi()["paths"])
 
     def test_transcription_endpoint_creates_a_pollable_background_task(self) -> None:
         video = {

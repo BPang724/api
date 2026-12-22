@@ -9,6 +9,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.config import experiment_object_ids_enabled
 from core.security import (
     get_current_member,
     get_experiment_member,
@@ -131,8 +132,13 @@ def read_root_subclasses(
 ) -> list[dict[str, object]]:
     """Return classes directly below the root class (pcid=0)."""
 
-    rows = get_subclasses_by_pcid(db, 0)
-    if has_experiment_access(member.id):
+    can_access_experiments = has_experiment_access(member.id)
+    rows = get_subclasses_by_pcid(
+        db, 0, include_restricted=can_access_experiments
+    )
+    if experiment_object_ids_enabled():
+        rows = [{**row, "experiment_object_ids": True} for row in rows]
+    if can_access_experiments:
         return rows
     return [
         row for row in rows

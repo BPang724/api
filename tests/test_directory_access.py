@@ -4,11 +4,13 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 from app import main
 from core.db import get_db
 from core.security import get_current_member
-from repositories.subclasses import delete_annotation_playlist
+from repositories.subclasses import delete_annotation_playlist, get_subclasses_by_pcid
 from routers import subclass
 from schemas.subclasses import PlaylistCreate
 
@@ -85,6 +87,7 @@ class DirectoryAccessTests(TestCase):
         with (
             patch("app.main.get_subclasses_by_pcid", return_value=rows),
             patch("app.main.has_experiment_access", return_value=False),
+            patch("app.main.experiment_object_ids_enabled", return_value=False),
         ):
             result = main.read_root_subclasses(member=self.member, db=self.db)
 
@@ -95,10 +98,80 @@ class DirectoryAccessTests(TestCase):
         with (
             patch("app.main.get_subclasses_by_pcid", return_value=rows),
             patch("app.main.has_experiment_access", return_value=True),
+            patch("app.main.experiment_object_ids_enabled", return_value=False),
         ):
             result = main.read_root_subclasses(member=self.member, db=self.db)
 
         self.assertEqual(result, rows)
+
+    def test_root_advertises_opted_in_experiment_objects(self) -> None:
+        rows = [self.experiment_class]
+        with (
+            patch("app.main.get_subclasses_by_pcid", return_value=rows),
+            patch("app.main.has_experiment_access", return_value=True),
+            patch("app.main.experiment_object_ids_enabled", return_value=True),
+        ):
+            result = main.read_root_subclasses(member=self.member, db=self.db)
+
+        self.assertEqual(result, [{**self.experiment_class, "experiment_object_ids": True}])
+        self.assertNotIn("experiment_object_ids", self.experiment_class)
+
+    def test_subclass_child_flag_respects_restricted_children(self) -> None:
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            connection.execute(text("ATTACH DATABASE ':memory:' AS public"))
+            connection.execute(text("""
+                CREATE TABLE public.vd_subclass (
+                    pcid integer, parent_name text, cid integer, child_name text,
+                    requires_experiment_access boolean
+                )
+            """))
+            connection.execute(text("""
+                INSERT INTO public.vd_subclass VALUES
+                    (0, 'Root', 1, 'Public', false),
+                    (1, 'Public', 2, 'Restricted', true)
+            """))
+            with Session(bind=connection) as db:
+                public = get_subclasses_by_pcid(db, 0, include_restricted=False)
+                owner = get_subclasses_by_pcid(db, 0, include_restricted=True)
+            self.assertFalse(public[0]["has_children"])
+            self.assertTrue(owner[0]["has_children"])
+
+    def test_overview_requires_experiment_access(self) -> None:
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[get_current_member] = lambda: self.member
+        self.addCleanup(main.app.dependency_overrides.clear)
+        with patch("core.security.has_experiment_access", return_value=False):
+            response = TestClient(main.app).get("/api/overview")
+        self.assertEqual(response.status_code, 403)
+
+    def test_overview_returns_results_without_using_co(self) -> None:
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[get_current_member] = lambda: self.member
+        self.addCleanup(main.app.dependency_overrides.clear)
+        row = {
+            "experiment_count": 1,
+            "experiment_id": "exp_test",
+            "experiment_name": "Test",
+            "playlist_id": None,
+            "playlist_name": None,
+            "precision": None,
+            "recall": None,
+            "f1": None,
+        }
+        with (
+            patch("core.security.has_experiment_access", return_value=True),
+            patch("routers.experiments.get_experiment_overview", return_value=[row]),
+            patch("app.main.get_co_by_cid") as get_co,
+        ):
+            response = TestClient(main.app).get("/api/overview")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "experiment_count": 1,
+            "experiments": [{key: value for key, value in row.items() if key != "experiment_count"}],
+        })
+        get_co.assert_not_called()
 
     def test_subclass_rejects_restricted_parent(self) -> None:
         with (
@@ -175,6 +248,18 @@ class DirectoryAccessTests(TestCase):
 
         self.assertEqual(result, [])
         get_co.assert_not_called()
+
+    def test_co_returns_class_object_data_for_restricted_directory(self) -> None:
+        rows = [{"cid": 20}]
+        with (
+            patch("app.main.get_class_requires_experiment_access", return_value=True),
+            patch("app.main.has_experiment_access", return_value=True),
+            patch("app.main.get_co_by_cid", return_value=rows) as get_co,
+        ):
+            result = main.read_root_co_by_cid(cid=20, member=self.member, db=self.db)
+
+        self.assertEqual(result, rows)
+        get_co.assert_called_once_with(self.db, 20)
 
     def test_create_playlist_adds_class_under_annotation_directory(self) -> None:
         annotation_directory = {

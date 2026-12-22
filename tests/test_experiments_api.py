@@ -7,6 +7,8 @@ from pydantic import ValidationError
 
 from app import main
 from core.db import get_db
+from core.security import get_current_member, get_experiment_member
+from repositories.experiments import get_experiment, save_run_results
 import routers.experiments as experiment_routes
 from schemas.experiments import RunCreate, WorkerVideoResult
 from services.config_hash import compute_config_hash
@@ -55,6 +57,115 @@ class ExperimentRunApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["config_hash"], self.experiment["config_hash"])
         find_matches.assert_called_once_with(self.db, self.experiment["config_hash"])
+
+    def test_experiment_object_validate_and_create(self) -> None:
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[get_experiment_member] = lambda: Mock()
+        self.addCleanup(main.app.dependency_overrides.clear)
+        payload = {"class": "experiment", "data": {
+            "experiment_name": "Test", **self.config,
+        }}
+        created = {
+            **self.experiment, "experiment_id": "31",
+            "created_at": "2025-01-01T00:00:00Z",
+        }
+        with (
+            patch("routers.experiments.experiment_object_ids_enabled", return_value=True),
+            patch("routers.experiments.find_experiments_by_hash", return_value=[]) as find,
+            patch("routers.experiments.create_experiment", return_value=created) as create,
+        ):
+            client = TestClient(main.app)
+            checked = client.post("/api/object?validate_only=true", json=payload)
+            self.assertEqual(checked.status_code, 200)
+            self.assertEqual(checked.json()["config_hash"], self.experiment["config_hash"])
+            find.assert_called_once_with(self.db, self.experiment["config_hash"])
+            create.assert_not_called()
+            saved = client.post("/api/object", json=payload)
+
+        self.assertEqual(saved.status_code, 201)
+        self.assertEqual(saved.json()["experiment_id"], "31")
+        self.assertEqual(create.call_args.args[4], self.experiment["config_hash"])
+
+    def test_experiment_object_is_gated_and_requires_access(self) -> None:
+        payload = {"class": "experiment", "data": {
+            "experiment_name": "Test", **self.config,
+        }}
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[get_experiment_member] = lambda: Mock()
+        self.addCleanup(main.app.dependency_overrides.clear)
+        with patch("routers.experiments.experiment_object_ids_enabled", return_value=False):
+            self.assertEqual(TestClient(main.app).post("/api/object", json=payload).status_code, 503)
+        del main.app.dependency_overrides[get_experiment_member]
+        self.assertEqual(TestClient(main.app).post("/api/object", json=payload).status_code, 401)
+        main.app.dependency_overrides[get_current_member] = lambda: Mock(id=100)
+        with patch("core.security.has_experiment_access", return_value=False):
+            self.assertEqual(TestClient(main.app).post("/api/object", json=payload).status_code, 403)
+
+    def test_object_eid_rejects_noncanonical_values(self) -> None:
+        with patch("repositories.experiments.experiment_object_ids_enabled", return_value=True):
+            for value in ("exp_test", "01", "0", "2147483648"):
+                with self.subTest(value=value):
+                    self.assertIsNone(get_experiment(self.db, value))
+        self.db.execute.assert_not_called()
+
+    def test_object_eid_is_sent_to_the_worker_as_a_string(self) -> None:
+        experiment = {**self.experiment, "experiment_id": "31"}
+        video = {
+            "video_id": 41,
+            "source_url": "https://youtube.com/watch?v=Abcdefgh_12",
+            "ground_truth_timestamps": [12],
+        }
+        worker_response = {
+            "run_id": "worker-run-1",
+            "experiment_id": "31",
+            "config_hash": experiment["config_hash"],
+            "hash_match": True,
+            "status": "queued",
+        }
+        with (
+            patch("routers.experiments.get_experiment", return_value=experiment),
+            patch("routers.experiments.is_annotation_playlist", return_value=True),
+            patch("routers.experiments.get_playlist_videos", return_value=[video]),
+            patch("routers.experiments.create_run") as create_run,
+            patch("routers.experiments.start_worker_run", return_value=worker_response) as worker,
+            patch("routers.experiments.attach_worker_run"),
+        ):
+            result = experiment_routes.create_experiment_run(
+                RunCreate(experiment_id="31", playlist_id=21), db=self.db
+            )
+
+        self.assertEqual(result["experiment_id"], "31")
+        self.assertEqual(worker.call_args.args[0]["experiment_id"], "31")
+        self.assertEqual(create_run.call_args.kwargs["experiment_id"], "31")
+
+    def test_completed_run_retry_does_not_replace_newer_shared_result(self) -> None:
+        results = [
+            {"video_id": 31, "metrics": {"precision": 0.5}},
+            {"video_id": 32, "metrics": {"precision": 0.8}},
+        ]
+        self.db.execute.return_value.mappings.return_value.one.return_value = {
+            "experiment_id": "exp_test",
+            "playlist_id": 21,
+            "request_payload": {"videos": [{"video_id": 31}, {"video_id": 32}]},
+            "status": "succeeded",
+            "results": results,
+        }
+        save_run_results(
+            self.db, run_id="run_1", status="succeeded",
+            results=list(reversed(results)), error=None,
+        )
+        self.assertEqual(self.db.execute.call_count, 1)
+        self.db.commit.assert_called_once_with()
+
+        with self.assertRaises(RuntimeError):
+            save_run_results(
+                self.db, run_id="run_1", status="succeeded",
+                results=[
+                    {"video_id": 31, "metrics": {"precision": 1.0}},
+                    {"video_id": 32, "metrics": {"precision": 0.8}},
+                ],
+                error=None,
+            )
 
     def test_run_rejects_non_playlist_experiment_before_worker_call(self) -> None:
         experiment = {**self.experiment, "video_source": "folder"}

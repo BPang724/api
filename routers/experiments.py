@@ -1,10 +1,12 @@
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.config import experiment_object_ids_enabled
+from core.security import get_experiment_member
 from repositories.co import is_annotation_playlist
 from repositories.experiments import (
     attach_worker_run,
@@ -12,6 +14,7 @@ from repositories.experiments import (
     create_run,
     find_experiments_by_hash,
     get_experiment,
+    get_experiment_overview,
     get_playlist_videos,
     get_run,
     list_experiments,
@@ -21,6 +24,8 @@ from schemas.experiments import (
     DuplicateCheckResponse,
     ExperimentConfig,
     ExperimentCreate,
+    ExperimentOverviewResponse,
+    ExperimentObjectCreate,
     ExperimentResponse,
     RunCreate,
     RunExperimentRequest,
@@ -35,6 +40,40 @@ from services.worker import (
 )
 
 router = APIRouter(tags=["experiments"])
+
+
+@router.post(
+    "/object",
+    response_model=DuplicateCheckResponse | ExperimentResponse,
+    dependencies=[Depends(get_experiment_member)],
+)
+def create_experiment_object(
+    payload: ExperimentObjectCreate,
+    response: Response,
+    validate_only: bool = False,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    if not experiment_object_ids_enabled():
+        raise HTTPException(status_code=503, detail="Experiment objects are not enabled.")
+    if validate_only:
+        return check_experiment_duplicates(payload.data, db)
+    response.status_code = 201
+    return create_experiment_endpoint(payload.data, db)
+
+
+@router.get(
+    "/overview",
+    response_model=ExperimentOverviewResponse,
+    dependencies=[Depends(get_experiment_member)],
+)
+def read_experiment_overview(
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    rows = get_experiment_overview(db)
+    return {
+        "experiment_count": rows[0]["experiment_count"],
+        "experiments": [row for row in rows if row["experiment_id"] is not None],
+    }
 
 
 @router.get(

@@ -81,6 +81,8 @@ SELECT public.insert_directory_class(0, '首頁', '大綱生成', true);
 
 - `GET /api/root`：回傳 root class（`pcid=0`）的直接子 class。
 - `GET /api/subclass/pcid/{pcid}`：回傳指定 parent class 的直接子 class。
+  這兩個端點的各筆資料包含 `has_children`，表示目前使用者是否能看見子 class；
+  前端確認沒有子 class 時，不會再發送空的 subclass 查詢。
 - `GET /api/root/co/{cid}`：讀取 `public.eer_subclass` 中該 class 的 `des`
   欄位，並回傳其指定 view 中 `cid` 相符的所有欄位。若沒有 view 對照，
   則回傳該 class 透過 CO 關聯的 video objects。若 class 不存在，回傳空陣列；
@@ -151,6 +153,48 @@ Config hash 使用 SHA-256。Hash 輸入固定為
 格式。物件 key 限 ASCII；整數限 JavaScript safe integer 範圍。Python 與 JavaScript
 共用 `api/tests/fixtures/config_hash_vectors.json` 測試向量。
 
+#### 實驗 Object 與總覽結果（選用遷移）
+
+預設維持現有實驗 ID；實驗總覽透過 `GET /api/overview` 載入版本數與最近實驗，
+需有實驗 MID 權限，不需要呼叫 `experiments` 或 `root/co/{cid}`。
+若要改用 `object.oid` 作為實驗 EID，
+先停止建立實驗與執行任務，備份資料庫，並確認所有 run 均為 `succeeded` 或
+`failed`。遷移腳本遇到尚未結束的 run 會回滾，**不會**替使用者結束任務。
+由資料庫 owner 在確認目標後執行一次：
+
+```powershell
+psql -v ON_ERROR_STOP=1 -d YOUR_DATABASE -f psql/migrate_experiment_objects.sql
+```
+
+此腳本為既有實驗建立 `class='experiment'` 的 object，並建立通用
+`orel(oid1, oid2, descript)`：兩個 ID 均參照 `object.oid`，`descript` 是
+JSONB。實驗結果使用 `oid1` 儲存 EID、`oid2` 儲存影片的 object ID，
+`descript` 儲存該影片最後儲存的成功結果；同一影片跨 Playlist 共用結果。
+腳本會移轉既有的最新結果，保留 `lab_run_video_results` 中的歷史結果。
+原有 `exp_...` ID 保留作為內部及舊資料參照。Worker API 仍以字串傳送 ID，
+遷移後值為 EID 的十進位字串。歷史紀錄的舊 ID 不再是新版對外 API 的實驗識別碼。
+
+腳本會將曾被 Worker 接受的設定透過 CO 關聯到「實驗流程」class，並設定
+`eer_subclass` 指向實際查詢 CO 的 `vd_co_experiment_configs` view。
+若「實驗編輯」沒有子 class，使用其本身；若既有 view 對照衝突或找不到受保護的
+流程 class，遷移會回滾。Worker 接受任務時，trigger 會建立 CO 關聯，
+即使任務後續失敗也保留。尚未執行的已儲存設定不會出現在流程歷史清單。
+
+保留 API 角色既有實驗資料表與 CO 的權限，並由 owner 授權（將 `dev_user` 換成 API 角色）：
+
+```sql
+GRANT SELECT ON public.orel, public.vd_co_experiment_configs TO dev_user;
+```
+
+成功結果寫入時由資料庫 trigger 同步更新 OREL。完成遷移及授權後，設定
+`EXPERIMENT_OBJECT_IDS=true` 並重新啟動 API；未遷移前不可啟用。
+新版流程透過既有 `GET /api/root/co/{cid}` 讀取曾使用的設定，並使用
+`POST /api/object` 儲存（body 為 `{"class":"experiment","data":{...}}`）；
+相同 body 加上 `?validate_only=true` 可查重。兩者均需實驗權限，
+且查重 hash 由伺服器計算。遷移前流程仍使用原有 `experiments` API。
+總覽顯示已儲存的實驗及其成功結果；尚無成功結果的實驗標示為「已儲存」。
+Precision、Recall 與 F1 分別為該 Playlist 各影片最新關聯結果的算術平均。
+
 目前 workspace 不含 GPU Worker 原始碼；Worker 端仍須使用同一 hash helper/
 向量，並在 `POST /run` 的執行緒建立及 GPU lock 之前拒絕非 `playlist` 或 hash
 不符的請求（HTTP 400）。本 Web API 端只會組出 `playlist` payload。DEMO 新增路由
@@ -182,6 +226,7 @@ Google AI Studio 建立 API Key，僅填入 API 主機的 `.env`；模型 ID 必
 OPENAI_COMPATIBLE_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
 OPENAI_COMPATIBLE_API_KEY=your-google-ai-studio-api-key
 OUTLINE_MODELS=gemini-3.8-flash
+OUTLINE_OBJECT_IDS=false
 OUTLINE_LLM_TIMEOUT_SECONDS=120
 OUTLINE_LLM_MAX_OUTPUT_TOKENS=1000
 WHISPER_MODEL=base
@@ -203,6 +248,23 @@ PostgreSQL，API 以背景工作處理並限制同一 API process 一次只執�
 psql -d YOUR_DATABASE -f psql/create_outline_tables.sql
 ```
 
+大綱實驗 Object 遷移需先完成上一節的 Experiment／OREL 遷移。停止寫入、
+備份資料庫後，由 owner 執行一次：
+
+```powershell
+psql -v ON_ERROR_STOP=1 -d YOUR_DATABASE -f psql/migrate_outline_objects.sql
+```
+
+此腳本為既有大綱實驗建立 `class='outline_experiment'` 的 object，透過 CO
+關聯至「大綱生成」class，並以 OREL 關聯影片及儲存大綱結果。模型與 Prompt
+仍是大綱實驗設定；歷史 ID 保留作內部參照，API 回傳的 `outline_id` 改為
+Object ID 的十進位字串，也接受舊 ID 查詢。若目錄有未對應子 class、view
+對照衝突或影片與逐字稿關聯無效，遷移會回滾。
+API 角色需要 `public.vd_co_outline_experiments` 與 `public.orel` 的 SELECT
+權限；完成遷移和授權後，才可設定 `OUTLINE_OBJECT_IDS=true` 並重啟 API。
+前端從大綱 class 的 CO 取得所有已儲存實驗的歷史模型，也可輸入新模型名稱；
+模型仍須先列在伺服器的 `OUTLINE_MODELS` 中才能產生或儲存大綱。
+
 API 執行角色需對 `video_transcripts`、`transcript_segments`、
 `video_transcription_tasks`、`outline_experiments` 具備 `SELECT`、`INSERT`、
 `UPDATE` 權限；可由資料庫 owner/admin 依實際角色授權。
@@ -212,7 +274,6 @@ API 執行角色需對 `video_transcripts`、`transcript_segments`、
 - `GET /api/transcripts/latest?playlist_id=...&video_id=...`：載入影片最近一份逐字稿。
 - `GET /api/transcripts/{transcript_id}?playlist_id=...`：載入逐字稿片段；可用
   `start_sec`、`end_sec` 篩選重疊區間。
-- `GET /api/outlines/models`：取得由 `OUTLINE_MODELS` 設定的模型清單。
 - `POST /api/outlines/generate`：以 Ground Truth 區間逐段呼叫外接 LLM，回傳可編輯預覽，
   不會寫入資料庫；遇到 HTTP 503 會以短暫退避最多重試 3 次，仍失敗時回傳服務暫時不可用。
 - `POST /api/outlines`：將確認後的 Prompt、模型、Ground Truth 快照與大綱 sections
